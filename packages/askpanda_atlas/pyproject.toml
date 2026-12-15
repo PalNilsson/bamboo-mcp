@@ -34,3 +34,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["askpanda_atlas"]
+
+[tool.setuptools.package-data]
+askpanda_atlas = ["banner.txt"]

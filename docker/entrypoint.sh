@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/bin/sh
 # Licensed to the Apache Software Foundation (ASF) under one
 # or more contributor license agreements.  See the NOTICE file
 # distributed with this work for additional information
@@ -19,61 +19,111 @@
 # Authors
 # - Paul Nilsson, paul.nilsson@cern.ch, 2026
 #
-# Bamboo MCP container entrypoint.
+# Bamboo MCP container entrypoint (M-2, M-14).  Runs under tini.
 #
-# Dispatches to one of three runtime modes based on the first argument:
+# 1. Builds the CA bundle every TLS client in the server uses: the image's
+#    system CAs plus the CERN CA certificates from CVMFS, which is mounted on
+#    aipanda033 and in Kubernetes alike.  Nothing is downloaded at build time
+#    and nothing is committed; a CA that CERN rotates arrives through CVMFS.
+#    The bundle is pointed at by SSL_CERT_FILE (httpx: PanDA MCP, the LLM
+#    SDKs), REQUESTS_CA_BUNDLE (requests: BigPanDA) and ASKPANDA_OPENSEARCH_CA
+#    (opensearch-py), unless the operator has already set them.
+# 2. Starts the requested mode:
 #
-#   server  (default)
-#       Start the Bamboo MCP HTTP server via uvicorn on 0.0.0.0:8000.
-#       Suitable for Kubernetes deployments and Docker Compose.
-#       Responds to SIGTERM for graceful shutdown.
+#      server     (default) the MCP server, python -m bamboo.server_http;
+#                 host and port from BAMBOO_HTTP_HOST / BAMBOO_HTTP_PORT
+#      streamlit  the Streamlit UI (manual testing on aipanda033 only)
+#      tui        the Textual UI (manual testing; needs docker run -it)
+#      <other>    run that command, e.g. bash, or bamboo-job-agent ...
 #
-#   tui
-#       Launch the Textual TUI in an interactive terminal session.
-#       Requires: docker run -it ...
-#       The TUI connects to the HTTP server specified by MCP_URL, or
-#       starts its own stdio sub-process if MCP_URL is unset.
-#
-#   stdio
-#       Start the bamboo.server stdio transport.
-#       Suitable for Claude Desktop integration:
-#         docker run -i --env-file bamboo.env bamboo-mcp stdio
-#
-#   Any other argument is passed directly to the Python interpreter,
-#   allowing one-off commands:
-#       docker run bamboo-mcp python -m bamboo tools list
+# Settings (all optional):
+#   BAMBOO_CA_CVMFS_DIR      default /cvmfs/grid.cern.ch/etc/grid-security/certificates
+#   BAMBOO_CA_CVMFS_GLOB     default CERN*.pem
+#   BAMBOO_CA_SYSTEM_BUNDLE  default /etc/ssl/certs/ca-certificates.crt
+#   BAMBOO_CA_BUNDLE_DIR     default /tmp/bamboo-ca (in the container, not the host)
+#   BAMBOO_STREAMLIT_HOST    default 127.0.0.1
+#   BAMBOO_STREAMLIT_PORT    default 8501
 
-set -e
+set -eu
 
-MODE="${1:-server}"
+log() {
+    printf '[bamboo-entrypoint] %s\n' "$*" >&2
+}
 
-case "$MODE" in
+build_ca_bundle() {
+    if [ -n "${SSL_CERT_FILE:-}" ]; then
+        log "SSL_CERT_FILE is set by the operator; using it as is"
+        : "${REQUESTS_CA_BUNDLE:=$SSL_CERT_FILE}"
+        : "${ASKPANDA_OPENSEARCH_CA:=$SSL_CERT_FILE}"
+        export REQUESTS_CA_BUNDLE ASKPANDA_OPENSEARCH_CA
+        return 0
+    fi
+    system_bundle=${BAMBOO_CA_SYSTEM_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}
+    cvmfs_dir=${BAMBOO_CA_CVMFS_DIR:-/cvmfs/grid.cern.ch/etc/grid-security/certificates}
+    pattern=${BAMBOO_CA_CVMFS_GLOB:-CERN*.pem}
+    out_dir=${BAMBOO_CA_BUNDLE_DIR:-/tmp/bamboo-ca}
+    out="$out_dir/ca-bundle.pem"
 
+    mkdir -p "$out_dir"
+    if [ ! -r "$system_bundle" ]; then
+        log "ERROR: system CA bundle $system_bundle is not readable"
+        exit 70
+    fi
+    cp "$system_bundle" "$out.tmp"
+    added=0
+    skipped=0
+    # $pattern is expanded by the shell on purpose: it is a glob.
+    for cert in "$cvmfs_dir"/$pattern; do
+        [ -f "$cert" ] || continue
+        if grep -q -- '-----BEGIN CERTIFICATE-----' "$cert"; then
+            printf '\n# %s\n' "$cert" >> "$out.tmp"
+            cat "$cert" >> "$out.tmp"
+            added=$((added + 1))
+        else
+            skipped=$((skipped + 1))
+        fi
+    done
+    mv "$out.tmp" "$out"
+    if [ "$added" -eq 0 ]; then
+        log "WARNING: no CA certificates matching '$pattern' in $cvmfs_dir (is CVMFS mounted?);" \
+            "using system CAs only, so TLS to hosts signed by a CERN CA will fail"
+    else
+        log "CA bundle $out: system CAs + $added CERN CA file(s) from $cvmfs_dir"
+    fi
+    if [ "$skipped" -gt 0 ]; then
+        log "WARNING: skipped $skipped file(s) matching '$pattern' that hold no PEM certificate"
+    fi
+    SSL_CERT_FILE=$out
+    REQUESTS_CA_BUNDLE=${REQUESTS_CA_BUNDLE:-$out}
+    ASKPANDA_OPENSEARCH_CA=${ASKPANDA_OPENSEARCH_CA:-$out}
+    export SSL_CERT_FILE REQUESTS_CA_BUNDLE ASKPANDA_OPENSEARCH_CA
+}
+
+streamlit_app() {
+    python -c 'import importlib.util; print(importlib.util.find_spec("interfaces.streamlit.chat").origin)'
+}
+
+mode=${1:-server}
+if [ "$#" -gt 0 ]; then shift; fi
+
+build_ca_bundle
+
+case "$mode" in
     server)
-        echo "[bamboo] Starting HTTP MCP server on 0.0.0.0:8000 ..."
-        exec uvicorn bamboo.entrypoints.http:app \
-            --host 0.0.0.0 \
-            --port 8000 \
-            --workers 1 \
-            --log-level info
+        exec python -m bamboo.server_http "$@"
         ;;
-
+    streamlit)
+        exec streamlit run "$(streamlit_app)" \
+            --server.address "${BAMBOO_STREAMLIT_HOST:-127.0.0.1}" \
+            --server.port "${BAMBOO_STREAMLIT_PORT:-8501}" \
+            --server.headless true \
+            --browser.gatherUsageStats false \
+            "$@"
+        ;;
     tui)
-        echo "[bamboo] Launching Textual TUI ..."
-        # The TUI reads MCP_URL to connect to a remote HTTP server.
-        # If unset it falls back to spawning its own stdio sub-process.
-        exec python -m interfaces.textual.chat
+        exec python -m interfaces.textual.chat "$@"
         ;;
-
-    stdio)
-        echo "[bamboo] Starting stdio MCP server ..." >&2
-        exec python -m bamboo.server
-        ;;
-
     *)
-        # Pass-through: allows arbitrary commands, e.g.
-        #   docker run bamboo-mcp python -m bamboo tools list
-        exec "$@"
+        exec "$mode" "$@"
         ;;
-
 esac

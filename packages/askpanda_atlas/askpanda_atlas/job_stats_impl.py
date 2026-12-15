@@ -41,7 +41,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -63,15 +62,19 @@ def _create_os_client() -> Any:
         An authenticated :class:`opensearchpy.OpenSearch` client.
 
     Raises:
-        RuntimeError: If ``ASKPANDA_OPENSEARCH`` is not set.
+        RuntimeError: If ``ASKPANDA_OPENSEARCH`` is not set, or
+            :class:`bamboo.credentials.SecretFileError` (a ``RuntimeError``)
+            if ``ASKPANDA_OPENSEARCH_FILE`` is set but unusable.
         ImportError: If ``opensearch-py`` is not installed.
     """
+    from bamboo.credentials import get_secret  # deferred
     from bamboo.llm.opensearch_client import create_os_client as _shared  # deferred
 
-    password = os.environ.get("ASKPANDA_OPENSEARCH", "")
+    password = get_secret("ASKPANDA_OPENSEARCH")
     if not password:
         raise RuntimeError(
-            "Environment variable ASKPANDA_OPENSEARCH is not set. "
+            "ASKPANDA_OPENSEARCH is not set (neither ASKPANDA_OPENSEARCH_FILE nor "
+            "ASKPANDA_OPENSEARCH). "
             "Set it to your OpenSearch password to enable job stats queries."
         )
     return _shared(password)

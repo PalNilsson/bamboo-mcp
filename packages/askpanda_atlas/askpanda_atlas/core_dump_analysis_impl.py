@@ -243,13 +243,52 @@ def container_timeout_s() -> int:
     return int(_env_float("BAMBOO_CORE_ANALYSIS_CONTAINER_TIMEOUT", float(DEFAULT_CONTAINER_TIMEOUT_S)))
 
 
+#: The quota variable.  core-reaper in bamboo-mcp-services reads the same
+#: name, so one setting governs both the analyses that fill the root and the
+#: reaper that measures it.
+ENV_QUOTA: str = "BAMBOO_CORE_ANALYSIS_QUOTA_BYTES"
+
+#: Former name, honoured only while :data:`ENV_QUOTA` is unset.  It drifted
+#: from the name core-reaper and ``docs/tools/core_dump_analysis.md`` use: with
+#: only this one set, the two services silently disagreed about the quota.
+ENV_QUOTA_LEGACY: str = "BAMBOO_CORE_ANALYSIS_MAX_BYTES"
+
+_quota_warnings: set[str] = set()
+
+
+def _warn_quota_once(message: str) -> None:
+    """Log a quota configuration warning once per process.
+
+    Args:
+        message: The warning.
+    """
+    if message not in _quota_warnings:
+        _quota_warnings.add(message)
+        logger.warning(message)
+
+
 def quota_bytes() -> int:
     """Return the byte ceiling for the whole analysis root.
 
+    Read from ``$BAMBOO_CORE_ANALYSIS_QUOTA_BYTES``.  The former name
+    ``$BAMBOO_CORE_ANALYSIS_MAX_BYTES`` is used only when that is unset, with a
+    warning; when both are set the former is ignored, also with a warning.
+
     Returns:
-        Bytes, from ``$BAMBOO_CORE_ANALYSIS_MAX_BYTES``.
+        Bytes.
     """
-    return int(_env_float("BAMBOO_CORE_ANALYSIS_MAX_BYTES", float(DEFAULT_QUOTA_BYTES)))
+    legacy_set = bool(os.getenv(ENV_QUOTA_LEGACY, "").strip())
+    if os.getenv(ENV_QUOTA, "").strip():
+        if legacy_set:
+            _warn_quota_once(f"{ENV_QUOTA_LEGACY} is ignored because {ENV_QUOTA} is set.")
+        return int(_env_float(ENV_QUOTA, float(DEFAULT_QUOTA_BYTES)))
+    if legacy_set:
+        _warn_quota_once(
+            f"{ENV_QUOTA_LEGACY} is deprecated; set {ENV_QUOTA} instead, the name "
+            f"core-reaper reads, so both use the same quota."
+        )
+        return int(_env_float(ENV_QUOTA_LEGACY, float(DEFAULT_QUOTA_BYTES)))
+    return DEFAULT_QUOTA_BYTES
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,7 @@ repos:
         name: pyright (type check)
         entry: pyright
         language: node
+        language_version: "22.20.0"
         additional_dependencies:
           - pyright@1.1.408
         # pyright reads pyrightconfig.json and checks the whole project.

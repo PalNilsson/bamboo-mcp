@@ -337,6 +337,8 @@ def cached_fetch_log_detailed(
     import requests  # type: ignore[import]
 
     from askpanda_atlas._fallback_http import (  # type: ignore[import]
+        LOGIN_PAGE_REASON,
+        is_html_page,
         panda_monitor_headers,
     )
 
@@ -354,6 +356,13 @@ def cached_fetch_log_detailed(
             _set(url, result, LOG_MISSING_TTL)
             return result
         resp.raise_for_status()
+        if is_html_page(resp.text):
+            # A login page is not the log.  Treated like an auth failure: not
+            # cached, reason recorded briefly — see the docstring.
+            logger.warning("Log download for %s: %s (HTTP %s)", url, LOGIN_PAGE_REASON, status)
+            failure = LogFetch(None, status, LOGIN_PAGE_REASON)
+            _set(_reason_key(url), failure, LOG_REASON_TTL)
+            return failure
         result = LogFetch(resp.text, status, "")
     except requests.RequestException as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)

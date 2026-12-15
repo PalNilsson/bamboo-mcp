@@ -6,6 +6,62 @@ All notable changes to Bamboo are documented here.
 
 ## [Unreleased]
 
+### Container image (M-1 – M-16)
+
+The Bamboo MCP server now has a container image, built the same way as the
+bamboo-mcp-services image, for Stage A on aipanda033 and later Stage B in a
+Kubernetes pod with the services. `README-container.md` explains the image,
+`RUNBOOK-container.md` how to run it.
+
+#### Added
+- **Secrets from files.** Every server secret is read from `<NAME>_FILE` when
+  it is set, otherwise from `$<NAME>` (`bamboo.credentials`). A configured file
+  is the only source: missing, unreadable or empty is an error naming the
+  path, never a silent fallback to the variable. The value never reaches a log
+  or an exception message; the source is logged once. Covers the LLM provider
+  keys, `ASKPANDA_OPENSEARCH`, `BAMBOO_OPENSEARCH_PROMPTLOG`,
+  `PANDA_MONITOR_TOKEN` and `BAMBOO_SUPERUSER_PASSWORD`. On aipanda033 the
+  files are in `/etc/bamboo/secrets`, mounted at `/run/secrets/bamboo`.
+- **`GET /readyz`.** 200 when the active plugin has tools installed, 503
+  otherwise; also reports whether the configured data files exist, without
+  failing on them. Unauthenticated, like `/healthz`.
+- **`docker/Dockerfile`, `docker/build.sh`, `docker/entrypoint.sh`.** Python
+  3.12, the locked dependencies, the four local packages from wheels, tini,
+  any UID in group 0, ChromaDB's ONNX embedding model baked in. The
+  entrypoint builds the CA bundle from the system CAs and the CERN CAs in
+  CVMFS.
+- **`requirements/runtime-py312.txt`** and **`scripts/make_runtime_lock.py`.**
+  The image installs exactly what runs on aipanda033; the script refuses a
+  package the reference host does not have, and a duckdb/chromadb that differs
+  from `docker/shared-pins.txt` (the versions bamboo-mcp-services uses).
+
+#### Fixed
+- **The BigPanDA token could go to any host.** It was attached to any URL
+  containing `/filebrowser` or `/media/`, anywhere in the URL. It now goes only
+  over HTTPS to exactly `bigpanda.cern.ch`, on the default port.
+- **Job and task metadata failed with 401.** BigPanDA now requires the token
+  on every endpoint, but it was withheld from metadata, because those
+  endpoints used to reject an `Authorization` header. It is now sent to every
+  path on `bigpanda.cern.ch`. Measured 2026-12-15: job metadata, task metadata,
+  the task's job list and the file listing each answer 401 without the token
+  and 200 with it.
+- **A BigPanDA login page could be cached as a job's log file.** An HTTP 200
+  HTML page (the SSO login) was stored as the log under an infinite TTL. It is
+  now a failure whose reason names the token, and is not cached. Where JSON was
+  expected, the same page now logs a warning naming the cause instead of a
+  bare "HTTP 200".
+- **`askpanda_atlas` lost `banner.txt` when installed from a wheel:** it was
+  not declared as package data. Editable installs hid this.
+
+#### Changed
+- **The core-analysis quota is read from `BAMBOO_CORE_ANALYSIS_QUOTA_BYTES`,**
+  the name core-reaper (bamboo-mcp-services) and the tool docs use.
+  `BAMBOO_CORE_ANALYSIS_MAX_BYTES` still works when the new name is unset, with
+  a deprecation warning.
+- **The October Docker files are retired:** `docker/docker-compose.yml`,
+  `docker/kubernetes/bamboo-mcp.yaml`, `docker/docs/docker.md`. The
+  Kubernetes manifests come with Stage B.
+
 ### Fixed
 - **RAG tools were answering every question from 83 of 9,128 indexed chunks.**
   `_chroma_routing.resolve_collection_for_topic()` checks the scalar

@@ -50,8 +50,11 @@ from interfaces.shared.mcp_client import MCPClientSync, MCPServerConfig
 
 DEFAULT_PLUGIN = os.getenv("ASKPANDA_PLUGIN", "atlas")
 
-#: Plain-text superuser password from env var.  Empty string = feature disabled.
-_SUPERUSER_PASSWORD: str = os.getenv("BAMBOO_SUPERUSER_PASSWORD", "")
+from interfaces.shared.superuser_guard import superuser_password as _superuser_password  # noqa: E402
+
+#: Superuser password (BAMBOO_SUPERUSER_PASSWORD_FILE or BAMBOO_SUPERUSER_PASSWORD).
+#: Empty string = feature disabled.
+_SUPERUSER_PASSWORD: str = _superuser_password()
 
 # Maximum number of user+assistant turn *pairs* to keep in context.
 # Each pair = 2 messages (1 user + 1 assistant), so 10 pairs = 20 messages.

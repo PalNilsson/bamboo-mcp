@@ -498,12 +498,19 @@ def redact_names(text: str) -> str:
 
 
 def _is_logging_enabled() -> bool:
-    """Return True when the prompt-log password env var is set.
+    """Return True when the prompt-log password is configured.
+
+    Configured, not necessarily readable: a ``BAMBOO_OPENSEARCH_PROMPTLOG_FILE``
+    pointing at a missing file still enables logging, so the failure is
+    reported when the client is built instead of logging silently switching off.
 
     Returns:
-        True if ``BAMBOO_OPENSEARCH_PROMPTLOG`` is set to a non-empty value.
+        True if ``BAMBOO_OPENSEARCH_PROMPTLOG_FILE`` or
+        ``BAMBOO_OPENSEARCH_PROMPTLOG`` is set to a non-blank value.
     """
-    return bool(os.environ.get("BAMBOO_OPENSEARCH_PROMPTLOG", ""))
+    from bamboo.credentials import secret_configured  # pylint: disable=import-outside-toplevel
+
+    return secret_configured("BAMBOO_OPENSEARCH_PROMPTLOG")
 
 
 def _build_index_name() -> str:
@@ -532,11 +539,14 @@ def _create_os_client() -> Any:
 
     Raises:
         ImportError: If ``opensearch-py`` is not installed.
-        RuntimeError: If ``BAMBOO_OPENSEARCH_PROMPTLOG`` is not set.
+        RuntimeError: If ``BAMBOO_OPENSEARCH_PROMPTLOG`` is not set, or
+            :class:`bamboo.credentials.SecretFileError` (a ``RuntimeError``)
+            if ``BAMBOO_OPENSEARCH_PROMPTLOG_FILE`` is set but unusable.
     """
+    from bamboo.credentials import get_secret  # pylint: disable=import-outside-toplevel
     from bamboo.llm.opensearch_client import create_os_client as _shared_factory
 
-    password = os.environ.get("BAMBOO_OPENSEARCH_PROMPTLOG", "")
+    password = get_secret("BAMBOO_OPENSEARCH_PROMPTLOG")
     if not password:
         raise RuntimeError(
             "BAMBOO_OPENSEARCH_PROMPTLOG is not set — prompt logging is disabled."

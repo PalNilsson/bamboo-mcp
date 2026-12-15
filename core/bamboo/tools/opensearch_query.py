@@ -153,16 +153,20 @@ def _run_query(
           query contained no aggregations.
 
     Raises:
-        RuntimeError: If ``ASKPANDA_OPENSEARCH`` is not set.
+        RuntimeError: If ``ASKPANDA_OPENSEARCH`` is not set, or
+            :class:`bamboo.credentials.SecretFileError` (a ``RuntimeError``)
+            if ``ASKPANDA_OPENSEARCH_FILE`` is set but unusable.
         ImportError: If ``opensearch-py`` is not installed.
         Exception: Propagated from the OpenSearch client on HTTP errors.
     """
+    from bamboo.credentials import get_secret  # local import
     from bamboo.llm.opensearch_client import create_os_client  # local import
 
-    password = os.environ.get("ASKPANDA_OPENSEARCH", "")
+    password = get_secret("ASKPANDA_OPENSEARCH")
     if not password:
         raise RuntimeError(
-            "ASKPANDA_OPENSEARCH is not set.  "
+            "ASKPANDA_OPENSEARCH is not set (neither ASKPANDA_OPENSEARCH_FILE nor "
+            "ASKPANDA_OPENSEARCH).  "
             "Set it to your OpenSearch read password to enable queries."
         )
 

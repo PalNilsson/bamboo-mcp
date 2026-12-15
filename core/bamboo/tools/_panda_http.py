@@ -7,11 +7,18 @@ core is not installed) — keep the two in sync when modifying either file.
 """
 from __future__ import annotations
 
+import logging
 import os
+import re
 from collections import Counter
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
+
+from bamboo.credentials import SecretFileError, get_secret
+
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 def get_base_url() -> str:
@@ -41,46 +48,120 @@ ENV_MONITOR_TOKEN_SCHEME: str = "PANDA_MONITOR_TOKEN_SCHEME"
 #: for this is an opaque 40-character token presented as ``Token <value>``.
 DEFAULT_MONITOR_TOKEN_SCHEME: str = "Token"
 
-#: URL path fragments of the endpoints that accept the credential.
+#: The only host the token is ever sent to, and only over HTTPS on the
+#: default port.  Exact match: not a suffix, so ``bigpanda.cern.ch.example.org``
+#: does not qualify, and not derived from ``PANDA_BASE_URL``, so pointing the
+#: base URL somewhere else cannot redirect the credential there.
 #:
-#: Scoped deliberately.  Sending it everywhere looked like harmless
-#: future-proofing and was not: the job metadata endpoint serves ``200``
-#: unauthenticated and answers ``401`` when an ``Authorization`` header is
-#: present, so attaching the token to every request broke every analysis
-#: before it reached a log file.  Narrow is also the right default for a
-#: credential — it should travel to the endpoints that need it and nowhere
-#: else.
-#:
-#: ``/filebrowser`` serves the file listing and the download; ``/media/`` is
-#: where the download redirects, and the header has to survive that hop.
-TOKEN_PATHS: tuple[str, ...] = ("/filebrowser", "/media/")
+#: Every path on that host gets it.  Until late 2026 the token went only to
+#: ``/filebrowser`` and ``/media/``, because job and task metadata were served
+#: unauthenticated and answered ``401`` when an ``Authorization`` header was
+#: present.  BigPanDA has since put every endpoint behind the token; measured
+#: on 2026-12-15 (evidence E1), each of job metadata (``/job?pandaid=…&json``),
+#: task metadata (``/task/<id>/?json``), the task's job list
+#: (``/jobs/?jeditaskid=…&json``) and the file listing
+#: (``/filebrowser/?pandaid=…&json``) answers ``401 {"error": "No token
+#: provided"}`` without it and ``200`` with ``Token <value>``.
+TOKEN_HOSTS: tuple[str, ...] = ("bigpanda.cern.ch",)
 
 
 def url_needs_token(url: str) -> bool:
-    """Report whether a BigPanDA URL is one that accepts the token.
+    """Report whether the BigPanDA token may be sent with a request to *url*.
+
+    Both must hold: the scheme is ``https`` and the host is one of
+    :data:`TOKEN_HOSTS` on the default port.  Any path on that host qualifies,
+    because BigPanDA requires the token on all of them.
 
     Args:
         url: The URL about to be requested.
 
     Returns:
-        ``True`` for the filebrowser and media endpoints, ``False`` for
-        everything else — including job and task metadata, which reject a
-        request that carries an ``Authorization`` header.
+        ``True`` for any HTTPS URL on BigPanDA, ``False`` for every other
+        scheme, host or port, and for a malformed URL.
     """
-    return any(fragment in url for fragment in TOKEN_PATHS)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    if parts.scheme != "https" or port not in (None, 443):
+        return False
+    return (parts.hostname or "") in TOKEN_HOSTS
+
+
+#: Leading text that marks a response body as an HTML document: a doctype,
+#: or an ``<html>`` tag (``<html`` followed by ``>`` or whitespace, so a
+#: word such as ``<htmlish>`` does not count).
+_HTML_START: re.Pattern[str] = re.compile(r"(?:<!doctype\s+html|<html[\s>])", re.IGNORECASE)
+
+#: What to tell the reader when BigPanDA answers with an HTML page.
+LOGIN_PAGE_REASON: str = (
+    "BigPanDA returned an HTML page instead of data — usually its login page, "
+    "meaning the token is missing or not accepted for this endpoint; check "
+    "PANDA_MONITOR_TOKEN_FILE / PANDA_MONITOR_TOKEN on the server"
+)
+
+
+def is_html_page(text: str) -> bool:
+    """Report whether a response body is an HTML document.
+
+    Decided by the body, not the ``Content-Type``: Django serves plain text
+    as ``text/html`` by default, so a log file can carry that type, while no
+    log file and no JSON document begins with an HTML doctype or ``<html>``.
+
+    Args:
+        text: The response body.
+
+    Returns:
+        ``True`` when the body, after leading whitespace and a byte-order
+        mark, starts with ``<!DOCTYPE html`` or ``<html`` (any case).
+    """
+    head = text[:512].lstrip("\ufeff \t\r\n")
+    return _HTML_START.match(head) is not None
+
+
+#: Errors already logged by :func:`monitor_token`, so a broken token file is
+#: reported once per distinct problem rather than once per request.
+_reported_token_errors: set[str] = set()
+
+
+def monitor_token() -> str:
+    """Return the BigPanDA token, or an empty string when none is usable.
+
+    Read on every call through :func:`bamboo.credentials.get_secret`:
+    ``PANDA_MONITOR_TOKEN_FILE`` wins when set, otherwise
+    ``PANDA_MONITOR_TOKEN``.  Reading per call means a rotated token file is
+    used by the next request, with no restart.
+
+    A token file that is set but unusable sends no token at all, never the
+    environment value, and is logged at ERROR once per distinct problem.  The
+    request then fails with BigPanDA's 401, whose reason already names the
+    token.
+
+    Returns:
+        The token, or ``""``.
+    """
+    try:
+        return get_secret(ENV_MONITOR_TOKEN) or ""
+    except SecretFileError as exc:
+        message = str(exc)
+        if message not in _reported_token_errors:
+            _reported_token_errors.add(message)
+            logger.error("BigPanDA token unavailable; sending no token: %s", message)
+        return ""
 
 
 def panda_monitor_headers(url: str) -> dict[str, str]:
     """Return the Authorization header for a BigPanDA URL, if it takes one.
 
-    BigPanDA's filebrowser used to serve its ``&json`` form unauthenticated.
-    It no longer does: an unauthenticated request gets ``401`` with
-    ``{"error": "No token provided"}``, so no log file and no file listing can
-    be read without a credential.
+    BigPanDA used to serve its ``&json`` forms unauthenticated.  It no longer
+    does: every endpoint, metadata included, answers an unauthenticated
+    request with ``401`` and ``{"error": "No token provided"}``, so nothing can
+    be read without the credential (see :data:`TOKEN_HOSTS`).
 
-    Read from the environment on every call rather than captured at import, so
-    a token can be supplied or rotated without reaching into module state, and
-    so a test can set one with ``monkeypatch.setenv``.
+    The token is read on every call rather than captured at import (see
+    :func:`monitor_token`), so it can be supplied or rotated without a restart,
+    and a test can set one with ``monkeypatch.setenv``.
 
     The scheme is configurable because BigPanDA accepts more than one and the
     right one is a property of the deployment, not of this code: ``Token`` is
@@ -94,13 +175,12 @@ def panda_monitor_headers(url: str) -> dict[str, str]:
 
     Returns:
         ``{"Authorization": ...}`` when a token is configured *and* the URL is
-        one that accepts it, otherwise an empty dict — so an unconfigured
-        deployment and a metadata request both behave exactly as before, and
-        callers can always splat the result into their headers.
+        an HTTPS URL on BigPanDA, otherwise an empty dict, so callers can
+        always splat the result into their headers.
     """
     if not url_needs_token(url):
         return {}
-    token: str = os.getenv(ENV_MONITOR_TOKEN, "").strip()
+    token: str = monitor_token()
     if not token:
         return {}
     scheme: str = os.getenv(
@@ -143,6 +223,11 @@ def fetch_jsonish(
     ctype = (resp.headers.get("content-type") or "").lower()
     text = resp.text or ""
     if status < 200 or status >= 300:
+        return status, ctype, text, None
+    if is_html_page(text):
+        # A 2xx HTML page where JSON was asked for is a login page, not data.
+        # Callers only see "no JSON", so the cause is named here.
+        logger.warning("%s: %s (HTTP %d, %s)", url, LOGIN_PAGE_REASON, status, ctype or "no content type")
         return status, ctype, text, None
     try:
         data = resp.json()

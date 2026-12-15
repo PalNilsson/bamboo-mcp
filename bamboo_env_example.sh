@@ -5,6 +5,26 @@
 # Remember to add this file to your .gitignore to avoid committing sensitive information.
 
 ########################################
+# SECRETS FROM FILES
+########################################
+
+# Every secret below can instead be read from a file: set <NAME>_FILE to the
+# file's path and leave <NAME> unset.  When <NAME>_FILE is set, the file is the
+# only source -- a missing or empty file is an error, never a fallback to
+# <NAME>.  This is how the container gets its secrets (README-container.md):
+#
+# export PANDA_MONITOR_TOKEN_FILE="/run/secrets/bamboo/bigpanda-token"
+# export ANTHROPIC_API_KEY_FILE="/run/secrets/bamboo/anthropic-api-key"
+# export OPENAI_COMPAT_API_KEY_FILE="/run/secrets/bamboo/openai-compat-api-key"
+# export ASKPANDA_OPENSEARCH_FILE="/run/secrets/bamboo/opensearch-read-password"
+# export BAMBOO_OPENSEARCH_PROMPTLOG_FILE="/run/secrets/bamboo/opensearch-promptlog-password"
+# export BAMBOO_SUPERUSER_PASSWORD_FILE="/run/secrets/bamboo/superuser-password"
+#
+# Also OPENAI_API_KEY_FILE, GEMINI_API_KEY_FILE and MISTRAL_API_KEY_FILE.
+# Not PANDA_MCP_TOKEN_FILE or BAMBOO_MCP_TOKENS_FILE: those were already files,
+# with their own formats, and are described in their own sections.
+
+########################################
 # PANDA RELATED
 ########################################
 
@@ -28,9 +48,9 @@ export ASKPANDA_PANDA_BACKOFF_SECONDS="0.8"
 # an empty string to send the raw token value with no prefix.
 # export PANDA_MONITOR_TOKEN_SCHEME="Token"
 
-# The token is sent ONLY to the filebrowser and media endpoints, which need
-# it. Job and task metadata are served unauthenticated and REJECT a request
-# carrying an Authorization header, so it must not be sent there.
+# The token is sent ONLY over HTTPS to bigpanda.cern.ch, and to every
+# endpoint there: BigPanDA now answers job and task metadata, job lists and
+# file listings with 401 "No token provided" when it is missing.
 
 # Path to the DuckDB file written by the ingestion agent.
 # Used by the panda_jobs_query tool (atlas.jobs_query).
@@ -494,8 +514,10 @@ echo "AskPanDA LLM environment variables loaded (example configuration)."
 # export BAMBOO_CORE_ANALYSIS_CONTAINER_TIMEOUT="600"
 
 # Byte ceiling for everything under BAMBOO_CORE_ANALYSIS_ROOT.  At or above it,
-# a new analysis is refused and reports what is being held.
-# export BAMBOO_CORE_ANALYSIS_MAX_BYTES="53687091200"
+# a new analysis is refused and reports what is being held.  core-reaper in
+# bamboo-mcp-services reads the same variable, so set it once for both.  The
+# former name BAMBOO_CORE_ANALYSIS_MAX_BYTES still works when this is unset.
+# export BAMBOO_CORE_ANALYSIS_QUOTA_BYTES="53687091200"
 
 # The analysis needs CVMFS on the host: it reconstructs the job's own ATLAS
 # release container rather than using the host's gdb.  There is no option to

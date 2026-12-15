@@ -1,0 +1,39 @@
+# Top-level runtime requirements of the Bamboo MCP image (M-4), beyond what the
+# local packages declare themselves (core, askpanda_atlas, askpanda_epic, the
+# root package).  Names only: versions come from the aipanda033 freeze that
+# scripts/make_runtime_lock.py resolves against, and the result is
+# requirements/runtime-py312.txt.  Edit this file, then regenerate the lock.
+#
+# Left out on purpose: gemini and mistral (not used), opentelemetry (optional
+# tracing export, not enabled), torch / sentence-transformers (tool retrieval
+# stays lexical; RAG queries embed with Chroma's ONNX model), pysqlite3-binary
+# (Debian bookworm's SQLite is new enough for Chroma), askcgsim and
+# askpanda_verarubin (not deployed), and every development tool.
+
+# MCP server and its HTTP transport (requirements.txt, requirements-http.txt)
+mcp
+python-dotenv
+pydantic
+requests
+uvicorn
+starlette
+
+# LLM providers: Anthropic, and OpenAI for the CERN gateway (openai_compat)
+anthropic
+openai
+
+# RAG: ChromaDB vector search and BM25
+chromadb
+rank-bm25
+
+# OpenSearch tools (harvester timeseries, job stats, prompt log)
+opensearch-py
+opensearch-dsl
+
+# Interfaces for manual testing on aipanda033 (not used in Kubernetes)
+textual
+rich
+httpx
+streamlit
+plotly
+streamlit-mermaid

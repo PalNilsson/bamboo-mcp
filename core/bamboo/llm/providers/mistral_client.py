@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 from bamboo.llm.base import LLMClient
 from bamboo.llm.exceptions import LLMConfigError, LLMProviderError, LLMTimeoutError
+from bamboo.llm.providers._keys import required_api_key
 from bamboo.llm.types import GenerateParams, LLMResponse, Message, ModelSpec, TokenUsage
 
 
@@ -52,9 +53,7 @@ class MistralLLMClient(LLMClient):
             return self._client
 
         env_name = getattr(self.model_spec, "api_key_env", None) or "MISTRAL_API_KEY"
-        api_key = os.getenv(env_name)
-        if not api_key:
-            raise LLMConfigError("MISTRAL_API_KEY is not set in the environment.")
+        api_key = required_api_key(env_name, "Mistral")
 
         async with self._lock:
             if self._client is None:

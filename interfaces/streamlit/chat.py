@@ -89,8 +89,11 @@ except ImportError:
 # Superuser mode
 # ---------------------------------------------------------------------------
 
-#: Plain-text password from env var.  When absent, superuser mode is hidden.
-_SUPERUSER_PASSWORD: str = os.getenv("BAMBOO_SUPERUSER_PASSWORD", "")
+from interfaces.shared.superuser_guard import superuser_password as _superuser_password  # noqa: E402
+
+#: Superuser password (BAMBOO_SUPERUSER_PASSWORD_FILE or BAMBOO_SUPERUSER_PASSWORD).
+#: Empty string = feature disabled.
+_SUPERUSER_PASSWORD: str = _superuser_password()
 
 #: Tool names that are only shown/accessible in superuser mode.
 #: Imported from the shared guard module; extended by BAMBOO_SUPERUSER_TOOLS.

@@ -643,10 +643,12 @@ BigPanDA expects an ATLAS IAM JWT and answers
 `PANDA_MONITOR_TOKEN_SCHEME` overrides the prefix if a deployment needs
 something else.
 
-The token goes **only** to the filebrowser and media endpoints. Job and task
-metadata are served unauthenticated and *reject* a request carrying an
-`Authorization` header, so sending the credential everywhere breaks every
-analysis before it reaches a log file.
+The token goes **only** over HTTPS to exactly `bigpanda.cern.ch`, and to every
+endpoint there. Job and task metadata used to be served unauthenticated and to
+*reject* a request carrying an `Authorization` header, so the token once went
+only to the filebrowser and media endpoints. BigPanDA has since put every
+endpoint behind the token: without it, metadata, job lists and file listings
+all answer `401 {"error": "No token provided"}`.
 
 Without it the loop still runs and still produces a verdict — `classify`
 reaches one from `piloterrordiag` alone — so the failure does not look like a

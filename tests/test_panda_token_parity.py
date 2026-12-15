@@ -32,8 +32,8 @@ _FILEBROWSER_URL: str = (
     "https://bigpanda.cern.ch/filebrowser/?pandaid=1&json&filename=pilotlog.txt"
 )
 
-#: The job metadata URL, which serves 200 unauthenticated and 401 when an
-#: Authorization header is present.
+#: The job metadata URL.  BigPanDA now requires the token here too (evidence
+#: E1, 2026-12-15: 401 without it, 200 with ``Token <value>``).
 _METADATA_URL: str = "https://bigpanda.cern.ch/job?pandaid=1&json"
 
 #: Where a log download redirects; the header has to survive that hop.
@@ -168,15 +168,17 @@ def test_every_cache_copy_reports_and_retries_failures(module_name: str) -> None
 
 
 @pytest.mark.parametrize("module_name", _HTTP_MODULES)
-def test_the_metadata_endpoint_never_receives_the_token(
+def test_the_metadata_endpoint_receives_the_token(
     module_name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Job and task metadata must be requested without an Authorization header.
+    """Job and task metadata are requested with the token.
 
-    This is not caution, it is a requirement. The metadata endpoint serves
-    ``200`` unauthenticated and answers ``401`` when the header is present, so
-    a credential helper that attaches the token to everything breaks every
-    analysis before it reaches a log file — which is exactly what happened.
+    This used to be the opposite: the metadata endpoint served ``200``
+    unauthenticated and answered ``401`` when the header was present.
+    BigPanDA has since put every endpoint behind the token; on 2026-12-15 job
+    metadata, task metadata, the task's job list and the file listing all
+    answered ``401 {"error": "No token provided"}`` without it and ``200``
+    with it (evidence E1).
 
     Args:
         module_name: Dotted path of the module under test.
@@ -184,9 +186,11 @@ def test_the_metadata_endpoint_never_receives_the_token(
     """
     module = _load(module_name)
     monkeypatch.setenv("PANDA_MONITOR_TOKEN", "abc123")
+    monkeypatch.delenv("PANDA_MONITOR_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("PANDA_MONITOR_TOKEN_SCHEME", raising=False)
 
-    assert module.panda_monitor_headers(_METADATA_URL) == {}
-    assert module.url_needs_token(_METADATA_URL) is False
+    assert module.url_needs_token(_METADATA_URL) is True
+    assert module.panda_monitor_headers(_METADATA_URL) == {"Authorization": "Token abc123"}
 
 
 @pytest.mark.parametrize("module_name", _HTTP_MODULES)

@@ -42,6 +42,7 @@ Run:
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
@@ -51,7 +52,7 @@ from mcp.server.streamable_http import StreamableHTTPServerTransport
 
 from bamboo.auth import TokenAuthError
 
-from bamboo import session_scope
+from bamboo import readiness, session_scope
 from bamboo.entrypoints import rest
 
 from bamboo.core import create_server
@@ -310,11 +311,31 @@ async def _send_plain_text(send: Send, status: int, body: str) -> None:
     await send({"type": "http.response.body", "body": data})
 
 
+async def _send_json(send: Send, status: int, body: dict[str, Any]) -> None:
+    """Send a small JSON HTTP response.
+
+    Args:
+        send: ASGI send callable.
+        status: HTTP status code.
+        body: JSON-serialisable mapping.
+    """
+    data = json.dumps(body, sort_keys=True).encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [(b"content-type", b"application/json")],
+        }
+    )
+    await send({"type": "http.response.body", "body": data})
+
+
 async def app(scope: Scope, receive: Receive, send: Send) -> None:  # pylint: disable=too-complex
     """ASGI application entrypoint.
 
     Routes:
       - GET /healthz -> "ok"
+      - GET /readyz  -> readiness report (200 ready, 503 not ready)
       - * /api/v1/... -> REST analysis facade (off unless BAMBOO_REST_ENABLED)
       - * /mcp -> MCP Streamable HTTP handler
 
@@ -351,6 +372,13 @@ async def app(scope: Scope, receive: Receive, send: Send) -> None:  # pylint: di
 
     if path == "/healthz":
         await _send_plain_text(send, 200, "ok")
+        return
+
+    if path == "/readyz":
+        # Unauthenticated, like /healthz: probes carry no token.  The body
+        # holds counts and booleans only.  See bamboo.readiness.
+        ready, body = readiness.readiness_report()
+        await _send_json(send, 200 if ready else 503, body)
         return
 
     auth = getattr(server, "auth", None)

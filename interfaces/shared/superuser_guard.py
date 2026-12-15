@@ -32,9 +32,11 @@ for the pre-dispatch guard.
 
 Configuration
 -------------
-``BAMBOO_SUPERUSER_PASSWORD``
-    Plain-text password.  When absent the guard never fires (short-circuits
-    at the call site before ``_is_superuser_question`` is reached).
+``BAMBOO_SUPERUSER_PASSWORD`` / ``BAMBOO_SUPERUSER_PASSWORD_FILE``
+    Plain-text password, or the path of a file holding it (the file wins; see
+    :func:`superuser_password`).  When absent the guard never fires
+    (short-circuits at the call site before ``_is_superuser_question`` is
+    reached).
 
 ``BAMBOO_SUPERUSER_TOOLS``
     Extra comma-separated tool names to treat as superuser-gated.
@@ -224,6 +226,29 @@ def _has_inspection_intent(question_lower: str) -> bool:
     return has_verb and has_repo
 
 
+def superuser_password() -> str:
+    """Return the superuser password, or an empty string when none is set.
+
+    Read through :func:`bamboo.credentials.get_secret` when bamboo core is
+    installed, so ``BAMBOO_SUPERUSER_PASSWORD_FILE`` wins over
+    ``BAMBOO_SUPERUSER_PASSWORD``.  The interfaces can also run as standalone
+    clients without core; then only the environment variable is read.
+
+    Returns:
+        The password, or ``""`` when superuser mode is disabled.
+
+    Raises:
+        bamboo.credentials.SecretFileError: When
+            ``BAMBOO_SUPERUSER_PASSWORD_FILE`` is set but unusable.  Raised
+            rather than treated as "disabled", so a broken mount is noticed.
+    """
+    try:
+        from bamboo.credentials import get_secret  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        return os.getenv("BAMBOO_SUPERUSER_PASSWORD", "").strip()
+    return get_secret("BAMBOO_SUPERUSER_PASSWORD") or ""
+
+
 def is_superuser_question(question: str, tool_names: List[str]) -> bool:
     """Detect whether a question would likely route to a superuser-only tool.
 
@@ -272,6 +297,7 @@ def is_superuser_question(question: str, tool_names: List[str]) -> bool:
 
 
 __all__ = [
+    "superuser_password",
     "is_superuser_question",
     "SUPERUSER_TOOL_NAMES",
     "_compile_patterns",

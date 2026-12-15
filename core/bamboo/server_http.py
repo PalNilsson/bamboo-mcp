@@ -31,6 +31,12 @@ Routes
         curl http://localhost:8000/healthz
         # → ok
 
+``GET /readyz``
+    Readiness probe.  ``200`` when the active plugin (``ASKPANDA_PLUGIN``) has
+    tools installed, ``503`` otherwise; the JSON body also reports whether the
+    configured data files exist.  No authentication required.  See
+    :mod:`bamboo.readiness`.
+
 Environment variables
 ---------------------
 ``BAMBOO_HTTP_HOST``
@@ -71,7 +77,8 @@ def _build_parser() -> argparse.ArgumentParser:
         description=(
             "Run the Bamboo MCP server over the Streamable HTTP transport.\n\n"
             "MCP endpoint : http://<host>:<port>/mcp\n"
-            "Health check  : http://<host>:<port>/healthz"
+            "Health check  : http://<host>:<port>/healthz\n"
+            "Readiness     : http://<host>:<port>/readyz"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -148,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         f"Bamboo MCP HTTP server  v{Config.SERVER_VERSION}\n"
         f"  MCP endpoint : http://{args.host}:{args.port}/mcp\n"
         f"  Health check : http://{args.host}:{args.port}/healthz\n"
+        f"  Readiness    : http://{args.host}:{args.port}/readyz\n"
         f"  Workers      : {args.workers}\n"
         f"  Auth         : {auth_status}\n"
         f"  Log level    : {args.log_level}",

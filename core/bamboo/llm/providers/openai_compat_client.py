@@ -24,6 +24,7 @@ from typing import Any
 
 from bamboo.llm.base import LLMClient
 from bamboo.llm.exceptions import LLMConfigError, LLMProviderError, LLMRateLimitError, LLMTimeoutError
+from bamboo.llm.providers._keys import optional_api_key
 from bamboo.llm.types import GenerateParams, LLMResponse, Message, TokenUsage
 
 
@@ -85,7 +86,8 @@ class OpenAICompatLLMClient(LLMClient):
             )
 
         env_name = getattr(self._model_spec, "api_key_env", None) or "OPENAI_COMPAT_API_KEY"
-        api_key = os.getenv(env_name) or "none"  # many local servers don't check the key
+        # Many local servers do not check the key; "none" satisfies the SDK.
+        api_key = optional_api_key(env_name, "OpenAI-compatible") or "none"
 
         async with self._lock:
             if self._client is None:

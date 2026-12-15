@@ -1,0 +1,7 @@
+# Packages whose on-disk formats Bamboo MCP and bamboo-mcp-services share
+# (bamboo-mcp-services writes the files, Bamboo MCP reads them).  These pins
+# MUST equal the ones in bamboo-mcp-services' requirements/runtime-py312.txt.
+# scripts/make_runtime_lock.py refuses to write a lock that disagrees, and the
+# image build checks the installed versions against this file.
+chromadb==1.5.9
+duckdb==1.5.3

@@ -15,6 +15,7 @@ from typing import Any
 
 from bamboo.llm.base import LLMClient
 from bamboo.llm.exceptions import LLMConfigError, LLMProviderError, LLMRateLimitError, LLMTimeoutError
+from bamboo.llm.providers._keys import required_api_key
 from bamboo.llm.types import GenerateParams, LLMResponse, Message, ModelSpec, TokenUsage
 
 
@@ -75,11 +76,7 @@ class AnthropicLLMClient(LLMClient):
             return self._client
 
         env_name = getattr(self._model_spec, "api_key_env", None) or "ANTHROPIC_API_KEY"
-        api_key = os.getenv(env_name)
-        if not api_key:
-            raise LLMConfigError(
-                f"Anthropic API key not found.  Set {env_name} in the environment."
-            )
+        api_key = required_api_key(env_name, "Anthropic")
 
         async with self._lock:
             if self._client is None:

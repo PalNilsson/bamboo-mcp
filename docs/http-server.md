@@ -214,7 +214,25 @@ curl --fail --silent http://localhost:8000/healthz && echo "server up"
 ```
 
 Response: `200 ok` (plain text) when the process is alive.  Any path that is
-not `/healthz`, `/mcp`, or under `/api/v1/` returns a plain-text `404`.
+not `/healthz`, `/readyz`, `/mcp`, or under `/api/v1/` returns a plain-text
+`404`.
+
+### Readiness
+
+`GET /readyz` answers whether the server can do its job, also without
+authentication:
+
+```bash
+curl -s http://localhost:8000/readyz
+# → {"data": {"BAMBOO_CHROMA_PATH": "present", "CRIC_DUCKDB_PATH": "present",
+#     "PANDA_DUCKDB_PATH": "present"}, "plugin": "atlas", "plugin_tools": 10, "ready": true}
+```
+
+`200` when the active plugin (`ASKPANDA_PLUGIN`) has tools installed, `503`
+otherwise (a misspelled plugin name, or a package missing from the image).
+The data files are reported as `present`, `missing` or `unset` but never decide
+readiness: the services write them on their own schedule.  Remote services
+(BigPanDA, the LLM, OpenSearch) are not checked.
 
 This endpoint is suitable for:
 - **Kubernetes liveness/readiness probes** — `httpGet: path: /healthz`
