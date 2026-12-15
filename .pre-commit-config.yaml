@@ -28,6 +28,10 @@ repos:
         name: pyright (type check)
         entry: pyright
         language: node
+        # Pinned so pre-commit downloads its own Node instead of using the
+        # system one.  Homebrew's Node 26.10.0 aborts (SIGABRT, exit -6) inside
+        # its package.json reader before pyright starts; an LTS release behaves
+        # the same on every machine.
         language_version: "22.20.0"
         additional_dependencies:
           - pyright@1.1.408

@@ -41,13 +41,19 @@ COMMON=(
   --env-file /data/bamboo/config/bamboo-mcp.env
 )
 LONG_RUNNING=(--restart unless-stopped --stop-timeout 30 --log-opt max-size=50m --log-opt max-file=3)
-CORE_DUMP_OPTS=()                       # filled in after the Apptainer spike (E4)
+CORE_DUMP_OPTS=(--security-opt seccomp=unconfined)   # core-dump analysis: Apptainer needs a user namespace (M-18)
 RUNNING_TAG=$(docker inspect -f '{{.Config.Image}}' bamboo-mcp 2>/dev/null); echo "running: ${RUNNING_TAG:-none}"
 ```
 
 - The secrets directory is mounted whole, so a file replaced by an editor
   (write a new file, rename it over the old one) is seen by the container.
 - `--env-file` is read by Docker on the host, so the file is not mounted.
+- `CORE_DUMP_OPTS` lifts Docker's seccomp filter, which otherwise forbids the
+  user namespace that Apptainer (started from CVMFS by core-dump analysis)
+  creates. The processes still run as atlpan with no added privileges. Leave
+  it out (`CORE_DUMP_OPTS=()`) to keep the filter; core-dump analysis then
+  fails with `Failed to create user namespace: not allowed`, and everything
+  else works.
 
 ---
 
@@ -338,4 +344,6 @@ Stop the host Streamlit first: both use port 8501.
 | `CERTIFICATE_VERIFY_FAILED` | the entrypoint found no CERN CA in CVMFS (see the start of `docker logs`), or `SSL_CERT_FILE` is set in the env file |
 | The container exits at once with code 70 | the image's system CA bundle is missing: the image is broken; rebuild |
 | `Address already in use` | the host server, or another container, still holds port 8000 |
-| Core-dump analysis says Apptainer is unavailable | `CORE_DUMP_OPTS` not yet set from the spike (E4), or `/cvmfs` not mounted |
+| Core-dump analysis: `Failed to create user namespace: not allowed` | the container was started without `CORE_DUMP_OPTS` |
+| Core-dump analysis: `Couldn't determine user account information: user: unknown userid` | the container runs as a UID the image has no entry for (the entrypoint warns at start); rebuild with `--build-arg RUNTIME_UID=… RUNTIME_GID=…` |
+| Core-dump analysis: Apptainer not found | `/cvmfs` is not mounted, or the automount has not been triggered (`ls /cvmfs/atlas.cern.ch` on the host) |

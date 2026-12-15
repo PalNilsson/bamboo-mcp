@@ -110,13 +110,36 @@ RUN set -eux; \
 
 # Runs under any UID (M-7, as the services image): the default user is 10001,
 # and everything it must write is owned by group 0 with group permissions
-# equal to the owner's.  On aipanda033 it runs as atlpan with --group-add 0.
+# equal to the owner's.  On aipanda033 it runs as atlpan with --group-add 0;
+# core-dump analysis additionally needs that UID's account entry (below).
 RUN set -eux; \
     useradd --uid 10001 --gid 0 --no-log-init --create-home --home-dir /home/bamboo \
         --shell /usr/sbin/nologin bamboo; \
     mkdir -p /data/bamboo /tmp/bamboo /tmp/bamboo-ca; \
     chown -R 10001:0 /home/bamboo /data/bamboo /tmp/bamboo /tmp/bamboo-ca; \
     chmod -R g=u /home/bamboo /data/bamboo /tmp/bamboo /tmp/bamboo-ca
+
+# An account entry for the UID the container actually runs as (M-17).
+# Apptainer, which core-dump analysis starts from CVMFS, looks the user up and
+# stops with "Couldn't determine user account information: user: unknown
+# userid" when there is no entry (spike E4, 2026-12-15).  The default is atlpan
+# on aipanda033; a Kubernetes pod runs as the same UID.  Written at build time
+# so that /etc/passwd stays read-only and nothing is preloaded at run time.
+# The shell is bash, as in the configuration the spike proved.
+ARG RUNTIME_USER=atlpan
+ARG RUNTIME_UID=29817
+ARG RUNTIME_GROUP=zp
+ARG RUNTIME_GID=1307
+RUN set -eux; \
+    if ! getent group "${RUNTIME_GID}" >/dev/null; then \
+        groupadd --gid "${RUNTIME_GID}" "${RUNTIME_GROUP}"; \
+    fi; \
+    if ! getent passwd "${RUNTIME_UID}" >/dev/null; then \
+        useradd --uid "${RUNTIME_UID}" --gid "${RUNTIME_GID}" --groups 0 --no-log-init \
+            --no-create-home --home-dir /home/bamboo --shell /bin/bash "${RUNTIME_USER}"; \
+    fi; \
+    getent passwd "${RUNTIME_UID}"; \
+    getent group "${RUNTIME_GID}"
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /opt/bamboo /opt/bamboo

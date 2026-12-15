@@ -30,6 +30,12 @@ Kubernetes pod with the services. `README-container.md` explains the image,
   any UID in group 0, ChromaDB's ONNX embedding model baked in. The
   entrypoint builds the CA bundle from the system CAs and the CERN CAs in
   CVMFS.
+- **Core-dump analysis in the container.** The image has an account entry for
+  atlpan (29817:1307, build arguments `RUNTIME_UID`/`RUNTIME_GID`), which
+  Apptainer needs, and the entrypoint warns when it runs as a UID without one.
+  The runbook starts the container with `--security-opt seccomp=unconfined`,
+  which Apptainer's user namespace needs; both proved by a spike on
+  aipanda033.
 - **`requirements/runtime-py312.txt`** and **`scripts/make_runtime_lock.py`.**
   The image installs exactly what runs on aipanda033; the script refuses a
   package the reference host does not have, and a duckdb/chromadb that differs
@@ -58,6 +64,9 @@ Kubernetes pod with the services. `README-container.md` explains the image,
   the name core-reaper (bamboo-mcp-services) and the tool docs use.
   `BAMBOO_CORE_ANALYSIS_MAX_BYTES` still works when the new name is unset, with
   a deprecation warning.
+- **The pyright pre-commit hook runs under its own Node 22.20.0,** not the
+  system Node: Homebrew's Node 26.10.0 aborted (exit -6) before pyright
+  started.
 - **The October Docker files are retired:** `docker/docker-compose.yml`,
   `docker/kubernetes/bamboo-mcp.yaml`, `docker/docs/docker.md`. The
   Kubernetes manifests come with Stage B.

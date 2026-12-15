@@ -153,6 +153,41 @@ def test_operator_opensearch_ca_kept(ca: dict[str, str]) -> None:
     assert seen["SSL_CERT_FILE"].endswith("ca-bundle.pem")
 
 
+def _fake_id(tmp_path: Path, uid: int, gid: int) -> str:
+    """Create an ``id`` that reports *uid* and *gid*, and return its directory.
+
+    Args:
+        tmp_path: pytest fixture.
+        uid: What ``id -u`` prints.
+        gid: What ``id -g`` prints.
+
+    Returns:
+        The directory to put first on PATH.
+    """
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    script = bin_dir / "id"
+    script.write_text(f'#!/bin/sh\ncase "$1" in -u) echo {uid};; -g) echo {gid};; esac\n', encoding="utf-8")
+    script.chmod(0o755)
+    return str(bin_dir)
+
+
+def test_warns_when_uid_has_no_account_entry(ca: dict[str, str], tmp_path: Path) -> None:
+    """A UID unknown to the image gets a warning naming the rebuild argument."""
+    fake = _fake_id(tmp_path, 4242424, 4343434)
+    env = {**ca, "PATH": f"{fake}:{Path(sys.executable).parent}:/usr/bin:/bin"}
+    result = subprocess.run(["sh", str(ENTRYPOINT), "true"], env=env,
+                            capture_output=True, text=True, timeout=60, check=False)
+    assert result.returncode == 0, result.stderr
+    assert "no account entry for UID 4242424" in result.stderr
+    assert "RUNTIME_UID=4242424 RUNTIME_GID=4343434" in result.stderr
+
+
+def test_no_warning_for_a_known_uid(ca: dict[str, str]) -> None:
+    """The UID the tests run as has an entry, so nothing is said."""
+    assert "no account entry" not in _run(["true"], ca).stderr
+
+
 def test_default_mode_is_the_server(ca: dict[str, str]) -> None:
     """``server`` (and no argument) runs bamboo.server_http with the arguments."""
     result = _run(["server", "--help"], ca)
@@ -207,6 +242,10 @@ def dockerfile() -> str:
     "BAMBOO_HTTP_HOST=127.0.0.1",
     "BAMBOO_COST_STATE_ROOT=/data/bamboo/state/cost",
     "BAMBOO_CORE_ANALYSIS_ROOT=/tmp/bamboo/core-analysis",
+    "ARG RUNTIME_UID=29817",
+    "ARG RUNTIME_GID=1307",
+    '--uid "${RUNTIME_UID}" --gid "${RUNTIME_GID}"',
+    '    getent passwd "${RUNTIME_UID}"; \\',
 ])
 def test_dockerfile_has(dockerfile: str, fragment: str) -> None:
     """The properties the decisions rely on are present."""

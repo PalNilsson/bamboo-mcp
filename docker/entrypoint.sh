@@ -28,7 +28,9 @@
 #    The bundle is pointed at by SSL_CERT_FILE (httpx: PanDA MCP, the LLM
 #    SDKs), REQUESTS_CA_BUNDLE (requests: BigPanDA) and ASKPANDA_OPENSEARCH_CA
 #    (opensearch-py), unless the operator has already set them.
-# 2. Starts the requested mode:
+# 2. Warns when the UID it runs as has no account entry in the image, because
+#    Apptainer (core-dump analysis) cannot start without one (M-17).
+# 3. Starts the requested mode:
 #
 #      server     (default) the MCP server, python -m bamboo.server_http;
 #                 host and port from BAMBOO_HTTP_HOST / BAMBOO_HTTP_PORT
@@ -99,6 +101,18 @@ build_ca_bundle() {
     export SSL_CERT_FILE REQUESTS_CA_BUNDLE ASKPANDA_OPENSEARCH_CA
 }
 
+check_account_entry() {
+    # Apptainer (core-dump analysis) refuses to start for a UID with no
+    # account entry.  Say so now, by name, instead of letting the first
+    # analysis fail with "unknown userid" (M-17).
+    uid=$(id -u)
+    if ! getent passwd "$uid" >/dev/null 2>&1; then
+        log "WARNING: no account entry for UID $uid in this image, so core-dump analysis" \
+            "(Apptainer) will fail; rebuild with --build-arg RUNTIME_UID=$uid" \
+            "RUNTIME_GID=$(id -g), or run as a UID the image knows"
+    fi
+}
+
 streamlit_app() {
     python -c 'import importlib.util; print(importlib.util.find_spec("interfaces.streamlit.chat").origin)'
 }
@@ -107,6 +121,7 @@ mode=${1:-server}
 if [ "$#" -gt 0 ]; then shift; fi
 
 build_ca_bundle
+check_account_entry
 
 case "$mode" in
     server)

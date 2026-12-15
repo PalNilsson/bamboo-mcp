@@ -25,6 +25,7 @@ Decisions M-1 – M-16 (2026-12-11) are the reasons behind what follows.
 | Default command | the MCP server, `python -m bamboo.server_http` (Streamable HTTP, `/mcp`, port 8000, one worker) |
 | Other commands | `streamlit` and `tui` for manual testing on aipanda033; any other command runs as given |
 | User | any UID in group 0; default 10001; on aipanda033 `29817:1307` with `--group-add 0` |
+| Account entry | atlpan (`29817`, group `zp` `1307`) is in the image's `/etc/passwd`, because Apptainer needs one; build arguments `RUNTIME_UID`, `RUNTIME_GID`, `RUNTIME_USER`, `RUNTIME_GROUP` change it |
 | Probes | `GET /healthz` (liveness, the image's `HEALTHCHECK`), `GET /readyz` (readiness) |
 | Build record | `/opt/bamboo/build-info.json`: version, commit, lock and model hashes |
 
@@ -153,10 +154,19 @@ Nothing is built yet. Constraints for whoever writes the manifests (M-16):
   may be worth lowering); CVMFS through the CSI driver at `/cvmfs`.
 - **Probes:** liveness `httpGet /healthz :8000`; readiness `httpGet /readyz
   :8000`. Neither needs a token.
-- **User:** `runAsUser` any, `runAsGroup`/`fsGroup` 0 or matching the services.
+- **User:** `runAsUser: 29817`, `runAsGroup: 1307` (the UID the image has an
+  account entry for; another UID needs a rebuild with `RUNTIME_UID`), with
+  group 0 added (`supplementalGroups: [0]`) or an `fsGroup` matching the
+  services.
 - **Egress:** `bigpanda.cern.ch`, `os-atlas.cern.ch`, `aipanda120.cern.ch:8443`
   (PanDA MCP), the LLM endpoint (`api.anthropic.com` and/or `aigw.cern.ch`),
   `raw.githubusercontent.com` and `github.com` (code and pilot-source tools).
-- **Core-dump analysis** needs Apptainer from CVMFS inside the container. What
-  that requires (security context, user entry) depends on the aipanda033
-  spike (E4) and on what the cluster allows.
+- **Core-dump analysis** needs Apptainer from CVMFS inside the container. The
+  aipanda033 spike (E4, 2026-12-15) showed it needs two things: an account
+  entry for the UID (in the image, M-17) and a seccomp profile that allows a
+  user namespace. Docker's default profile does not; `seccomp=unconfined`
+  does, and `systempaths=unconfined` is not needed (M-18). In the pod that is
+  `securityContext.seccompProfile.type: Unconfined` on this container, or a
+  narrower `Localhost` profile (Docker's default plus the namespace calls),
+  whichever the cluster allows. Without it, everything but core-dump
+  analysis works.
