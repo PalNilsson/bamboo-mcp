@@ -14,7 +14,8 @@
 #     sets them to something else, which is reported for review;
 #   - any secret value: those come from /run/secrets/bamboo instead.
 # Then one <NAME>_FILE line is added for each file in the secrets directory.
-# Notes for review go to stderr; the env file goes to stdout.
+# Notes for review go to stderr; the env file goes to stdout.  Anything the
+# sourced files print themselves (an 'echo "... loaded"') also goes to stderr.
 set -euo pipefail
 
 SECRETS_DIR=${SECRETS_DIR:-/etc/bamboo/secrets}
@@ -64,8 +65,8 @@ dump=$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c '
   before=$(compgen -e | sort)
   for __src in "$@"; do
     case "$__src" in
-      *.sh) . "$__src" ;;
-      *) set -a; . "$__src"; set +a ;;
+      *.sh) . "$__src" >&2 ;;
+      *) set -a; . "$__src" >&2; set +a ;;
     esac
   done
   unset __src
@@ -77,6 +78,10 @@ kept=0
 lines=()
 while IFS= read -r -d '' pair; do
   key=${pair%%=*}; value=${pair#*=}
+  if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "ERROR   not a variable name: ${key:0:60}" >&2
+    exit 1
+  fi
   if [[ "$SECRET_VARS" == *" $key "* ]]; then
     echo "SKIPPED $key: a secret value; it comes from $SECRETS_DIR instead" >&2; continue
   fi
