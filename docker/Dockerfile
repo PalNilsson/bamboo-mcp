@@ -50,13 +50,15 @@ RUN pip install --no-deps -r requirements/runtime-py312.txt
 # 2. The local packages, each installed from its wheel: core, the ATLAS and
 #    ePIC plugins, and the root package (the interfaces).  Not editable, so a
 #    file missing from a wheel shows up here and not on the first request.
+#    Every directory is written with "./": pip reads a bare "core" as a
+#    package name to look up on PyPI, not as the local directory.
 COPY pyproject.toml LICENSE ./
 COPY core ./core
 COPY packages/askpanda_atlas ./packages/askpanda_atlas
 COPY packages/askpanda_epic ./packages/askpanda_epic
 COPY interfaces ./interfaces
 RUN set -eux; \
-    for project in core packages/askpanda_atlas packages/askpanda_epic .; do \
+    for project in ./core ./packages/askpanda_atlas ./packages/askpanda_epic .; do \
         pip wheel --no-deps --wheel-dir /tmp/dist "${project}"; \
     done; \
     pip install --no-deps /tmp/dist/*.whl; \

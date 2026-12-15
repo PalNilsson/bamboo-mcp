@@ -252,6 +252,18 @@ def test_dockerfile_has(dockerfile: str, fragment: str) -> None:
     assert fragment in dockerfile
 
 
+def test_local_projects_are_paths_not_names(dockerfile: str) -> None:
+    """Each local project is given to ``pip wheel`` as a path.
+
+    pip reads a bare ``core`` as a package name to look up on PyPI; only
+    ``./core`` (or ``.``) is the local directory.  The first build on
+    aipanda033 failed on exactly that.
+    """
+    line = next(ln for ln in dockerfile.splitlines() if ln.strip().startswith("for project in "))
+    projects = line.split(" in ", 1)[1].split(";", 1)[0].split()
+    assert projects == ["./core", "./packages/askpanda_atlas", "./packages/askpanda_epic", "."]
+
+
 def test_pip_check_is_a_command(dockerfile: str) -> None:
     """``pip check`` runs as a command, not only in a comment."""
     commands = [ln.strip() for ln in dockerfile.splitlines() if not ln.lstrip().startswith("#")]
