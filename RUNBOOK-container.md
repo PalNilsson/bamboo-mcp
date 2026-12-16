@@ -108,12 +108,36 @@ Docker's env-file format differs from a shell file:
 - no `export`, and no quotes: `KEY="v"` gives the value `"v"`, quotes included;
 - one line per variable, so `BAMBOO_CHROMA_COLLECTION_MAP` must be one line of
   JSON;
-- `SSL_CERT_FILE` must **not** be set: the entrypoint builds the CA bundle
-  from CVMFS, and setting it switches that off;
+- `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `ASKPANDA_OPENSEARCH_CA` must
+  **not** be set: the image points them at the CA bundle the entrypoint builds
+  from CVMFS, and setting `SSL_CERT_FILE` to another file switches that off;
 - no `ANTHROPIC_API_KEY=` or other secret values.
 
 Paths (`PANDA_DUCKDB_PATH`, `BAMBOO_REST_STORE_ROOT`, …) have the right
 defaults in the image and need not be set.
+
+### 3. The `/tmp/bamboo` directories, as root
+
+Core-dump analysis creates its workspaces in `/tmp/bamboo/core-analysis`,
+shared with the services' core-reaper. When `/tmp/bamboo` does not exist, for
+example after a reboot cleared `/tmp`, Docker creates it as root at the next
+container start, and the first analysis fails with `[Errno 13] Permission
+denied: '/tmp/bamboo/core-analysis'`. Let systemd keep both directories in
+place and owned by atlpan, and exempt them from the usual clean-up of old
+files in `/tmp`:
+
+```bash
+cat > /etc/tmpfiles.d/bamboo.conf <<'EOF'
+d /tmp/bamboo               0775 atlpan zp -
+d /tmp/bamboo/core-analysis 0775 atlpan zp -
+EOF
+systemd-tmpfiles --create /etc/tmpfiles.d/bamboo.conf
+ls -ld /tmp/bamboo /tmp/bamboo/core-analysis      # both: atlpan zp, drwxrwxr-x
+```
+
+Nothing removes finished workspaces: core-reaper only reports what it could
+remove (its log says "could have removed"). Check now and then, and before a
+core-dump analysis (see "Core dumps and disk space").
 
 ---
 
@@ -295,10 +319,13 @@ docker push "$NEW_TAG"
 docker logout registry.cern.ch         # login stores the secret unencrypted in /root/.docker/config.json
 ```
 
-**6. Free disk space,** keeping the new image and the one before it:
+**6. Free disk space,** keeping the new image and the one before it.
+`-a` drops all of the build cache, not only unused layers: a build leaves
+several GB there, and `/` is shared by everything on this host (the next
+build is slower, nothing else changes):
 
 ```bash
-docker builder prune -f
+docker builder prune -a -f
 docker image ls "$IMAGE"
 docker image rm <tag older than $OLD_TAG>
 df -h /
@@ -332,6 +359,38 @@ Stop the host Streamlit first: both use port 8501.
 
 ---
 
+## Core dumps and disk space
+
+A core-dump analysis checks free space first and refuses to start without
+room for the core file plus a reserve; its message gives both, e.g.
+`352.4 MB free but 7.8 GB required (2.5 GB core + 5.4 GB reserve)`. The
+workspaces are on `/`, which `/data` shares on aipanda033. To see what holds
+the space (as root):
+
+```bash
+df -h /
+for d in /tmp/bamboo/core-analysis/job-*/; do
+  state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state","?"))' \
+          "$d/.bamboo-core-analysis.json" 2>/dev/null || echo no-manifest)
+  printf '%8s  %-12s %s\n' "$(du -sh "$d" | cut -f1)" "$state" "$d"
+done | sort -h
+docker system df
+```
+
+- Workspaces in state `complete` or `failed`, and ones with no manifest, can
+  be removed: `rm -rf /tmp/bamboo/core-analysis/job-<pandaid>`. Leave the ones
+  in `queued`, `preparing`, `downloading` or `analyzing`: a job is using them.
+- Docker's build cache is usually the largest reclaimable item after a build
+  (`docker builder prune -a -f`).
+
+## `docker exec` and the CA bundle
+
+The image points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and
+`ASKPANDA_OPENSEARCH_CA` at `/tmp/bamboo-ca/ca-bundle.pem`, and the entrypoint
+rewrites that file at start-up with the CERN CAs. So a command run with
+`docker exec bamboo-mcp …` verifies TLS exactly as the server does; nothing has
+to be passed with `-e`.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
@@ -341,8 +400,8 @@ Stop the host Streamlit first: both use port 8501.
 | `Secret … points at …, which cannot be used: file not found` | the `_FILE` path is wrong, or the secrets directory is not mounted |
 | `… permission denied` on a secret | the file is not owned by 29817 or not readable by it (`chown 29817:0`, `chmod 0400`) |
 | `BigPanDA returned an HTML page instead of data` | the BigPanDA token is missing, wrong, or not accepted by that endpoint |
-| `CERTIFICATE_VERIFY_FAILED` | the entrypoint found no CERN CA in CVMFS (see the start of `docker logs`), or `SSL_CERT_FILE` is set in the env file |
-| The container exits at once with code 70 | the image's system CA bundle is missing: the image is broken; rebuild |
+| `CERTIFICATE_VERIFY_FAILED` / `self-signed certificate in certificate chain` | the entrypoint found no CERN CA in CVMFS (see the start of `docker logs`), or a CA variable is set in the env file; for OpenSearch the log also says `OpenSearch CA file … does not exist` |
+| The container exits at once with code 70 | the entrypoint's log says which: the image's system CA bundle is missing (rebuild), or the CA bundle cannot be written (the container runs without group 0) |
 | `Address already in use` | the host server, or another container, still holds port 8000 |
 | Core-dump analysis: `Failed to create user namespace: not allowed` | the container was started without `CORE_DUMP_OPTS` |
 | Core-dump analysis: `Couldn't determine user account information: user: unknown userid` | the container runs as a UID the image has no entry for (the entrypoint warns at start); rebuild with `--build-arg RUNTIME_UID=… RUNTIME_GID=…` |

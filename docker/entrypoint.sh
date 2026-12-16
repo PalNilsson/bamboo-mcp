@@ -25,9 +25,13 @@
 #    system CAs plus the CERN CA certificates from CVMFS, which is mounted on
 #    aipanda033 and in Kubernetes alike.  Nothing is downloaded at build time
 #    and nothing is committed; a CA that CERN rotates arrives through CVMFS.
-#    The bundle is pointed at by SSL_CERT_FILE (httpx: PanDA MCP, the LLM
-#    SDKs), REQUESTS_CA_BUNDLE (requests: BigPanDA) and ASKPANDA_OPENSEARCH_CA
-#    (opensearch-py), unless the operator has already set them.
+#    The bundle is one fixed file, $BAMBOO_CA_BUNDLE, which the image's own
+#    environment names in SSL_CERT_FILE (httpx: PanDA MCP, the LLM SDKs),
+#    REQUESTS_CA_BUNDLE (requests: BigPanDA) and ASKPANDA_OPENSEARCH_CA
+#    (opensearch-py).  The image ships it with the system CAs only; rewriting
+#    it here means every process in the container, including 'docker exec',
+#    gets the CERN CAs.  An SSL_CERT_FILE naming another file is the
+#    operator's choice and is used as is.
 # 2. Warns when the UID it runs as has no account entry in the image, because
 #    Apptainer (core-dump analysis) cannot start without one (M-17).
 # 3. Starts the requested mode:
@@ -42,7 +46,7 @@
 #   BAMBOO_CA_CVMFS_DIR      default /cvmfs/grid.cern.ch/etc/grid-security/certificates
 #   BAMBOO_CA_CVMFS_GLOB     default CERN*.pem
 #   BAMBOO_CA_SYSTEM_BUNDLE  default /etc/ssl/certs/ca-certificates.crt
-#   BAMBOO_CA_BUNDLE_DIR     default /tmp/bamboo-ca (in the container, not the host)
+#   BAMBOO_CA_BUNDLE         default /tmp/bamboo-ca/ca-bundle.pem (set by the image)
 #   BAMBOO_STREAMLIT_HOST    default 127.0.0.1
 #   BAMBOO_STREAMLIT_PORT    default 8501
 
@@ -53,25 +57,36 @@ log() {
 }
 
 build_ca_bundle() {
-    if [ -n "${SSL_CERT_FILE:-}" ]; then
-        log "SSL_CERT_FILE is set by the operator; using it as is"
-        : "${REQUESTS_CA_BUNDLE:=$SSL_CERT_FILE}"
-        : "${ASKPANDA_OPENSEARCH_CA:=$SSL_CERT_FILE}"
+    # The image points SSL_CERT_FILE, REQUESTS_CA_BUNDLE and
+    # ASKPANDA_OPENSEARCH_CA at the managed bundle $BAMBOO_CA_BUNDLE, which it
+    # ships with the system CAs only.  Rewriting that same file here adds the
+    # CERN CAs for every process: the server, and any 'docker exec' (C11).
+    managed=${BAMBOO_CA_BUNDLE:-/tmp/bamboo-ca/ca-bundle.pem}
+    if [ -n "${SSL_CERT_FILE:-}" ] && [ "$SSL_CERT_FILE" != "$managed" ]; then
+        log "SSL_CERT_FILE is set by the operator ($SSL_CERT_FILE); using it as is"
+        if [ -z "${REQUESTS_CA_BUNDLE:-}" ] || [ "$REQUESTS_CA_BUNDLE" = "$managed" ]; then
+            REQUESTS_CA_BUNDLE=$SSL_CERT_FILE
+        fi
+        if [ -z "${ASKPANDA_OPENSEARCH_CA:-}" ] || [ "$ASKPANDA_OPENSEARCH_CA" = "$managed" ]; then
+            ASKPANDA_OPENSEARCH_CA=$SSL_CERT_FILE
+        fi
         export REQUESTS_CA_BUNDLE ASKPANDA_OPENSEARCH_CA
         return 0
     fi
     system_bundle=${BAMBOO_CA_SYSTEM_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}
     cvmfs_dir=${BAMBOO_CA_CVMFS_DIR:-/cvmfs/grid.cern.ch/etc/grid-security/certificates}
     pattern=${BAMBOO_CA_CVMFS_GLOB:-CERN*.pem}
-    out_dir=${BAMBOO_CA_BUNDLE_DIR:-/tmp/bamboo-ca}
-    out="$out_dir/ca-bundle.pem"
+    out=$managed
 
-    mkdir -p "$out_dir"
     if [ ! -r "$system_bundle" ]; then
         log "ERROR: system CA bundle $system_bundle is not readable"
         exit 70
     fi
-    cp "$system_bundle" "$out.tmp"
+    if ! mkdir -p "$(dirname "$out")" 2>/dev/null || ! cp "$system_bundle" "$out.tmp" 2>/dev/null; then
+        log "ERROR: cannot write the CA bundle at $out; run with group 0" \
+            "(--group-add 0), or mount a writable directory there"
+        exit 70
+    fi
     added=0
     skipped=0
     # $pattern is expanded by the shell on purpose: it is a glob.

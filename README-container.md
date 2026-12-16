@@ -86,14 +86,23 @@ requires it.
 
 ### Certificates
 
-At start-up the entrypoint builds one CA bundle: the image's system CAs plus
-the `CERN*.pem` files from `/cvmfs/grid.cern.ch/etc/grid-security/certificates`.
-CVMFS is mounted on aipanda033 and in Kubernetes, so the CERN CAs are always
-current and nothing is committed or downloaded at build time. The bundle is set
-as `SSL_CERT_FILE` (httpx: PanDA MCP, the LLM SDKs), `REQUESTS_CA_BUNDLE`
-(requests: BigPanDA) and `ASKPANDA_OPENSEARCH_CA`, unless the operator has set
-them. Without CVMFS the server still starts, with a warning, and TLS to hosts
-with a CERN-signed certificate then fails.
+One CA bundle, `/tmp/bamboo-ca/ca-bundle.pem`, serves every TLS client. The
+image's own environment points `SSL_CERT_FILE` (httpx: PanDA MCP, the LLM
+SDKs), `REQUESTS_CA_BUNDLE` (requests: BigPanDA) and `ASKPANDA_OPENSEARCH_CA`
+at it, so every process sees it, `docker exec` included. The image ships it
+with the system CAs only; at start-up the entrypoint rewrites it with the
+system CAs plus the `CERN*.pem` files from
+`/cvmfs/grid.cern.ch/etc/grid-security/certificates`. CVMFS is mounted on
+aipanda033 and in Kubernetes, so the CERN CAs are always current and nothing
+is committed or downloaded at build time.
+
+- Without CVMFS the server still starts, with a warning, and TLS to hosts with
+  a CERN-signed certificate (OpenSearch, PanDA MCP) then fails.
+- Setting `SSL_CERT_FILE` to another file uses that file instead.
+- If the bundle cannot be written (no group 0), the container stops at once
+  with code 70 rather than run with the system CAs only.
+- When `ASKPANDA_OPENSEARCH_CA` names a file that does not exist, the OpenSearch
+  client logs a warning saying so, then fails TLS against CERN's certificate.
 
 ---
 
@@ -151,7 +160,9 @@ Nothing is built yet. Constraints for whoever writes the manifests (M-16):
 - **Volumes:** the shared `ReadWriteOnce` PVC at `/data/bamboo` (local block
   storage, as the services' notes say); an `emptyDir` at `/tmp/bamboo` with
   `sizeLimit` above `BAMBOO_CORE_ANALYSIS_QUOTA_BYTES` (default 50 GiB, which
-  may be worth lowering); CVMFS through the CSI driver at `/cvmfs`.
+  may be worth lowering); CVMFS through the CSI driver at `/cvmfs`. With
+  `readOnlyRootFilesystem`, also an `emptyDir` at `/tmp/bamboo-ca`, which the
+  entrypoint writes the CA bundle into.
 - **Probes:** liveness `httpGet /healthz :8000`; readiness `httpGet /readyz
   :8000`. Neither needs a token.
 - **User:** `runAsUser: 29817`, `runAsGroup: 1307` (the UID the image has an

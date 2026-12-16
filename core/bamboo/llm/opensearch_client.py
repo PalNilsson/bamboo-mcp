@@ -30,7 +30,9 @@ same connection plumbing.
 """
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -40,6 +42,36 @@ from typing import Any
 DEFAULT_HOST: str = "https://os-atlas.cern.ch/os"
 DEFAULT_USER: str = "pilot-monitor-agent"
 DEFAULT_CA: str = "/etc/pki/tls/certs/CERN-bundle.pem"
+
+logger: logging.Logger = logging.getLogger(__name__)
+
+_warned_lock: threading.Lock = threading.Lock()
+_warned_missing_ca: set[str] = set()
+
+
+def _warn_missing_ca_once(ca: str, from_env: bool) -> None:
+    """Warn, once per path, that the configured CA file does not exist.
+
+    The client then verifies against its default CA list (certifi), which has
+    no CERN CA, so TLS to a CERN-signed OpenSearch fails with "self-signed
+    certificate in certificate chain".  That message does not mention this
+    setting; this warning does.
+
+    Args:
+        ca: The CA path that does not exist.
+        from_env: Whether it came from ``ASKPANDA_OPENSEARCH_CA`` (else the
+            built-in default).
+    """
+    with _warned_lock:
+        if ca in _warned_missing_ca:
+            return
+        _warned_missing_ca.add(ca)
+    source = "ASKPANDA_OPENSEARCH_CA" if from_env else "the default ASKPANDA_OPENSEARCH_CA"
+    logger.warning(
+        "OpenSearch CA file %s (%s) does not exist; verifying against the default CA "
+        "list instead, which has no CERN CA, so TLS to a CERN-signed OpenSearch will fail",
+        ca, source,
+    )
 
 
 def create_os_client(password: str) -> Any:
@@ -74,7 +106,8 @@ def create_os_client(password: str) -> Any:
 
     host = os.environ.get("ASKPANDA_OPENSEARCH_HOST", DEFAULT_HOST)
     user = os.environ.get("ASKPANDA_OPENSEARCH_USER", DEFAULT_USER)
-    ca = os.environ.get("ASKPANDA_OPENSEARCH_CA", DEFAULT_CA)
+    ca_env = os.environ.get("ASKPANDA_OPENSEARCH_CA")
+    ca = ca_env or DEFAULT_CA
     verify_raw = os.environ.get("ASKPANDA_OPENSEARCH_VERIFY_CERTS", "true").lower()
     verify: bool = verify_raw != "false"
 
@@ -84,8 +117,11 @@ def create_os_client(password: str) -> Any:
         "use_ssl": True,
         "verify_certs": verify,
     }
-    if verify and os.path.exists(ca):
-        client_kwargs["ca_certs"] = ca
+    if verify:
+        if os.path.exists(ca):
+            client_kwargs["ca_certs"] = ca
+        else:
+            _warn_missing_ca_once(ca, from_env=bool(ca_env))
 
     return OpenSearch(**client_kwargs)
 

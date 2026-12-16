@@ -36,6 +36,13 @@ Kubernetes pod with the services. `README-container.md` explains the image,
   The runbook starts the container with `--security-opt seccomp=unconfined`,
   which Apptainer's user namespace needs; both proved by a spike on
   aipanda033.
+- **The CA bundle reaches every process in the container.** The image points
+  `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `ASKPANDA_OPENSEARCH_CA` at one
+  file, which the entrypoint rewrites with the CERN CAs, so `docker exec` sees
+  them too. Before, only the server did, and an OpenSearch call from
+  `docker exec` failed with "self-signed certificate in certificate chain".
+- **The OpenSearch client warns when its CA file does not exist,** instead of
+  silently verifying against a CA list without CERN's CA.
 - **`requirements/runtime-py312.txt`** and **`scripts/make_runtime_lock.py`.**
   The image installs exactly what runs on aipanda033; the script refuses a
   package the reference host does not have, and a duckdb/chromadb that differs

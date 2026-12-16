@@ -81,7 +81,7 @@ def ca(tmp_path: Path) -> dict[str, str]:
     return {
         "BAMBOO_CA_SYSTEM_BUNDLE": str(system),
         "BAMBOO_CA_CVMFS_DIR": str(cvmfs),
-        "BAMBOO_CA_BUNDLE_DIR": str(tmp_path / "out"),
+        "BAMBOO_CA_BUNDLE": str(tmp_path / "out" / "ca-bundle.pem"),
     }
 
 
@@ -101,7 +101,7 @@ def _env_of(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
 def test_bundle_is_system_plus_cern_cas(ca: dict[str, str]) -> None:
     """System CAs first, then only the CERN*.pem files, exported to the child."""
     seen = _env_of(_run(["env"], ca))
-    bundle = Path(ca["BAMBOO_CA_BUNDLE_DIR"]) / "ca-bundle.pem"
+    bundle = Path(ca["BAMBOO_CA_BUNDLE"])
     assert seen["SSL_CERT_FILE"] == seen["REQUESTS_CA_BUNDLE"] == seen["ASKPANDA_OPENSEARCH_CA"] == str(bundle)
     text = bundle.read_text(encoding="utf-8")
     assert text.index("SYSTEM") < text.index("CERNGRID") and "CERNROOT" in text
@@ -143,7 +143,42 @@ def test_operator_ssl_cert_file_wins(ca: dict[str, str]) -> None:
     """A preset SSL_CERT_FILE is used as is and becomes the other defaults."""
     seen = _env_of(_run(["env"], {**ca, "SSL_CERT_FILE": "/etc/custom.pem"}))
     assert seen["SSL_CERT_FILE"] == seen["REQUESTS_CA_BUNDLE"] == seen["ASKPANDA_OPENSEARCH_CA"] == "/etc/custom.pem"
-    assert not (Path(ca["BAMBOO_CA_BUNDLE_DIR"]) / "ca-bundle.pem").exists()
+    assert not Path(ca["BAMBOO_CA_BUNDLE"]).exists()
+
+
+def test_image_defaults_naming_the_managed_bundle_still_build_it(ca: dict[str, str]) -> None:
+    """The image sets all three variables to the managed file: it is rebuilt.
+
+    This is the normal case in the image (C11): SSL_CERT_FILE equal to
+    BAMBOO_CA_BUNDLE is not an operator override.
+    """
+    managed = ca["BAMBOO_CA_BUNDLE"]
+    Path(managed).parent.mkdir(parents=True)
+    Path(managed).write_text(PEM.format(name="SYSTEM"), encoding="utf-8")   # as shipped
+    env = {**ca, "SSL_CERT_FILE": managed, "REQUESTS_CA_BUNDLE": managed, "ASKPANDA_OPENSEARCH_CA": managed}
+    seen = _env_of(_run(["env"], env))
+    assert seen["SSL_CERT_FILE"] == seen["REQUESTS_CA_BUNDLE"] == seen["ASKPANDA_OPENSEARCH_CA"] == managed
+    text = Path(managed).read_text(encoding="utf-8")
+    assert "CERNROOT" in text and "CERNGRID" in text
+
+
+def test_operator_file_replaces_the_image_defaults(ca: dict[str, str]) -> None:
+    """Another SSL_CERT_FILE also replaces the other two where they are the image's."""
+    managed = ca["BAMBOO_CA_BUNDLE"]
+    env = {**ca, "SSL_CERT_FILE": "/etc/custom.pem", "REQUESTS_CA_BUNDLE": managed,
+           "ASKPANDA_OPENSEARCH_CA": managed}
+    seen = _env_of(_run(["env"], env))
+    assert seen["SSL_CERT_FILE"] == seen["REQUESTS_CA_BUNDLE"] == seen["ASKPANDA_OPENSEARCH_CA"] == "/etc/custom.pem"
+    assert not Path(managed).exists()
+
+
+def test_unwritable_bundle_location_stops(ca: dict[str, str], tmp_path: Path) -> None:
+    """A bundle that cannot be written is a hard error, not a silent system-only trust store."""
+    blocker = tmp_path / "a-file"
+    blocker.write_text("x", encoding="utf-8")
+    ca["BAMBOO_CA_BUNDLE"] = str(blocker / "ca-bundle.pem")          # its parent is a file
+    result = _run(["true"], ca)
+    assert result.returncode == 70 and "cannot write the CA bundle" in result.stderr
 
 
 def test_operator_opensearch_ca_kept(ca: dict[str, str]) -> None:
@@ -243,6 +278,11 @@ def dockerfile() -> str:
     "BAMBOO_COST_STATE_ROOT=/data/bamboo/state/cost",
     "BAMBOO_CORE_ANALYSIS_ROOT=/tmp/bamboo/core-analysis",
     "ARG RUNTIME_UID=29817",
+    "cp /etc/ssl/certs/ca-certificates.crt /tmp/bamboo-ca/ca-bundle.pem",
+    "ENV BAMBOO_CA_BUNDLE=/tmp/bamboo-ca/ca-bundle.pem",
+    "    SSL_CERT_FILE=/tmp/bamboo-ca/ca-bundle.pem",
+    "    REQUESTS_CA_BUNDLE=/tmp/bamboo-ca/ca-bundle.pem",
+    "    ASKPANDA_OPENSEARCH_CA=/tmp/bamboo-ca/ca-bundle.pem",
     "ARG RUNTIME_GID=1307",
     '--uid "${RUNTIME_UID}" --gid "${RUNTIME_GID}"',
     '    getent passwd "${RUNTIME_UID}"; \\',

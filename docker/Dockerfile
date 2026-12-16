@@ -104,7 +104,7 @@ RUN set -eux; \
 FROM ${PYTHON_IMAGE} AS runtime
 
 # tini: PID 1 and subreaper; it also reaps the detached core-dump workers.
-# ca-certificates: the system half of the CA bundle the entrypoint builds.
+# ca-certificates: the system half of the CA bundle (see "CA bundle" below).
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends tini ca-certificates; \
@@ -118,6 +118,7 @@ RUN set -eux; \
     useradd --uid 10001 --gid 0 --no-log-init --create-home --home-dir /home/bamboo \
         --shell /usr/sbin/nologin bamboo; \
     mkdir -p /data/bamboo /tmp/bamboo /tmp/bamboo-ca; \
+    cp /etc/ssl/certs/ca-certificates.crt /tmp/bamboo-ca/ca-bundle.pem; \
     chown -R 10001:0 /home/bamboo /data/bamboo /tmp/bamboo /tmp/bamboo-ca; \
     chmod -R g=u /home/bamboo /data/bamboo /tmp/bamboo /tmp/bamboo-ca
 
@@ -148,6 +149,16 @@ COPY --from=builder /opt/bamboo /opt/bamboo
 COPY --from=builder --chown=10001:0 /build/home/.cache/chroma /home/bamboo/.cache/chroma
 COPY --chmod=0755 docker/entrypoint.sh /opt/bamboo/entrypoint.sh
 RUN chmod -R g=u /home/bamboo/.cache
+
+# CA bundle (M-14, C11): one fixed file that every TLS client is pointed at
+# here, in the image's own environment, so that every process sees it,
+# including 'docker exec'.  It ships with the system CAs only (copied above);
+# the entrypoint rewrites it at start-up with the CERN CAs from CVMFS.  Set
+# SSL_CERT_FILE to another file in the env file to use your own instead.
+ENV BAMBOO_CA_BUNDLE=/tmp/bamboo-ca/ca-bundle.pem \
+    SSL_CERT_FILE=/tmp/bamboo-ca/ca-bundle.pem \
+    REQUESTS_CA_BUNDLE=/tmp/bamboo-ca/ca-bundle.pem \
+    ASKPANDA_OPENSEARCH_CA=/tmp/bamboo-ca/ca-bundle.pem
 
 # Path defaults are the aipanda033 layout (M-7), identical inside and outside
 # the container; the env file can override any of them.  Secrets are never
